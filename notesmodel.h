@@ -22,6 +22,9 @@
 //
 // All notes can be exported to a zip file and imported from one: see
 // exportNotes() and importNotes().
+//
+// Setting searchText finds the notes whose text contains it, ignoring case:
+// see matchingIds and adjacentMatch().
 class NotesModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -29,6 +32,10 @@ class NotesModel : public QAbstractListModel
     Q_PROPERTY(QString storagePath READ storagePath CONSTANT)
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds NOTIFY pinnedIdsChanged)
+    Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    // The ids of the notes that contain searchText, in list order. Kept up to
+    // date as notes are edited and move. Empty if searchText is.
+    Q_PROPERTY(QStringList matchingIds READ matchingIds NOTIFY matchingIdsChanged)
 
 public:
     enum Roles {
@@ -48,6 +55,9 @@ public:
 
     QString storagePath() const;
     QStringList pinnedIds() const;
+    QString searchText() const;
+    void setSearchText(const QString &text);
+    QStringList matchingIds() const;
 
     Q_INVOKABLE QString createNote();
     Q_INVOKABLE void removeNote(const QString &id);
@@ -58,6 +68,11 @@ public:
     Q_INVOKABLE QString idAt(int row) const;
     Q_INVOKABLE void setPinned(const QString &id, bool pinned);
     Q_INVOKABLE void flush();
+
+    // The first matching note after (step 1) or before (step -1) the note
+    // `id` in the list, wrapping around at the ends, so it's `id` itself if
+    // that's the only match. Empty if nothing matches.
+    Q_INVOKABLE QString adjacentMatch(const QString &id, int step) const;
 
     // Writes every note to a zip file, one Markdown file per note named after
     // its title, plus a manifest.json recording each file's note id,
@@ -76,6 +91,8 @@ public:
 signals:
     void countChanged();
     void pinnedIdsChanged();
+    void searchTextChanged();
+    void matchingIdsChanged();
     // importNotes() replaced the note's text, so an editor showing it should
     // load it again.
     void noteReplaced(const QString &id);
@@ -91,6 +108,7 @@ private:
     };
 
     static QString titleOf(const Note &note);
+    bool matches(const Note &note) const;
     static bool comesBefore(const Note &a, const Note &b);
     int sortedRow(const Note &note, int ignoredRow = -1) const;
     int moveToSortedRow(int row);
@@ -102,9 +120,12 @@ private:
     QSet<QString> loadPinned() const;
     void savePinned() const;
     QString filePath(const QString &id) const;
+    void updateMatches();
 
     QList<Note> m_notes;
     QDir m_dir;
     QSet<QString> m_dirty;
     QTimer m_saveTimer;
+    QString m_searchText;
+    QStringList m_matchingIds;
 };

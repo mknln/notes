@@ -79,6 +79,35 @@ ApplicationWindow {
         settings.zoom = Math.max(zoomSlider.from, Math.min(zoomSlider.to, zoom))
     }
 
+    // Moves to the next (step 1) or previous (step -1) note that contains the
+    // search text, or stays on the current note if it's the only one, and
+    // shows the first match in it.
+    function findNote(step) {
+        const id = notesModel.adjacentMatch(currentId, step)
+        if (!id)
+            return
+        currentId = id
+        noteList.positionViewAtIndex(notesModel.indexOf(id), ListView.Contain)
+        showFirstMatch()
+    }
+
+    // Puts the editor's cursor at the first match in the current note, which
+    // scrolls it into view.
+    function showFirstMatch() {
+        const position = searchHighlighter.firstMatch()
+        if (position >= 0)
+            editor.cursorPosition = position
+    }
+
+    function setSearchText(text) {
+        // Set here rather than bound, so both are up to date before the
+        // current note is checked.
+        notesModel.searchText = text
+        searchHighlighter.searchText = text
+        if (notesModel.matchingIds.includes(currentId))
+            showFirstMatch()
+    }
+
     function isPinned(id) {
         return notesModel.pinnedIds.includes(id)
     }
@@ -168,6 +197,13 @@ ApplicationWindow {
         selectionEnd: editor.selectionEnd
         // The first line is the note's title.
         titleHeadingLevel: 2
+    }
+
+    // Highlights the search text in the editor. The highlights are only
+    // drawn, so they aren't saved or exported: see SearchHighlighter.
+    SearchHighlighter {
+        id: searchHighlighter
+        document: editor.textDocument
     }
 
     // Shared by the Format menu and the formatting toolbar.
@@ -269,6 +305,29 @@ ApplicationWindow {
                 shortcut: "Ctrl+PgDown"
                 enabled: !noteList.activeFocus
                 onTriggered: window.selectAdjacentNote(1)
+            }
+            MenuSeparator {}
+            Action {
+                text: qsTr("&Search Notes")
+                shortcut: StandardKey.Find
+                onTriggered: {
+                    searchField.forceActiveFocus()
+                    searchField.selectAll()
+                }
+            }
+            Action {
+                id: findNextAction
+                text: qsTr("Next &Match")
+                shortcut: StandardKey.FindNext
+                enabled: notesModel.matchingIds.length > 0
+                onTriggered: window.findNote(1)
+            }
+            Action {
+                id: findPreviousAction
+                text: qsTr("Previous Matc&h")
+                shortcut: StandardKey.FindPrevious
+                enabled: notesModel.matchingIds.length > 0
+                onTriggered: window.findNote(-1)
             }
         }
         Menu {
@@ -472,68 +531,137 @@ ApplicationWindow {
             SplitView.minimumWidth: 240
             spacing: 0
 
-            // The controls don't take focus, so the editor keeps its cursor
-            // and selection while they are used.
+            // The formatting controls don't take focus, so the editor keeps its
+            // cursor and selection while they are used. The search field is
+            // on the right.
             ToolBar {
                 Layout.fillWidth: true
-                enabled: editor.enabled
 
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 8
+                    anchors.rightMargin: 8
                     spacing: 2
 
-                    ComboBox {
-                        enabled: !formatter.onTitleLine
-                        focusPolicy: Qt.NoFocus
-                        implicitContentWidthPolicy: ComboBox.WidestText
-                        model: [qsTr("Normal Text"), qsTr("Heading 1"), qsTr("Heading 2"), qsTr("Heading 3"),
-                            qsTr("Heading 4"), qsTr("Heading 5"), qsTr("Heading 6")]
-                        currentIndex: formatter.headingLevel
-                        onActivated: index => formatter.headingLevel = index
-                    }
-                    ToolSeparator {}
-                    ToolButton {
-                        action: boldAction
-                        text: "B"
-                        font.bold: true
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Bold (%1)").arg(boldAction.shortcut)
-                    }
-                    ToolButton {
-                        action: italicAction
-                        text: "I"
-                        font.italic: true
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Italic (%1)").arg(italicAction.shortcut)
-                    }
-                    ToolButton {
-                        action: strikeOutAction
-                        text: "S"
-                        font.strikeout: true
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Strikethrough (%1)").arg(strikeOutAction.shortcut)
-                    }
-                    ToolSeparator {}
-                    ToolButton {
-                        action: bulletListAction
-                        text: "•"
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Bulleted list (%1)").arg(bulletListAction.shortcut)
-                    }
-                    ToolButton {
-                        action: numberedListAction
-                        text: "1."
-                        focusPolicy: Qt.NoFocus
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Numbered list (%1)").arg(numberedListAction.shortcut)
+                    RowLayout {
+                        enabled: editor.enabled
+                        spacing: 2
+
+                        ComboBox {
+                            enabled: !formatter.onTitleLine
+                            focusPolicy: Qt.NoFocus
+                            implicitContentWidthPolicy: ComboBox.WidestText
+                            model: [qsTr("Normal Text"), qsTr("Heading 1"), qsTr("Heading 2"), qsTr("Heading 3"),
+                                qsTr("Heading 4"), qsTr("Heading 5"), qsTr("Heading 6")]
+                            currentIndex: formatter.headingLevel
+                            onActivated: index => formatter.headingLevel = index
+                        }
+                        ToolSeparator {}
+                        ToolButton {
+                            action: boldAction
+                            text: "B"
+                            font.bold: true
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Bold (%1)").arg(boldAction.shortcut)
+                        }
+                        ToolButton {
+                            action: italicAction
+                            text: "I"
+                            font.italic: true
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Italic (%1)").arg(italicAction.shortcut)
+                        }
+                        ToolButton {
+                            action: strikeOutAction
+                            text: "S"
+                            font.strikeout: true
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Strikethrough (%1)").arg(strikeOutAction.shortcut)
+                        }
+                        ToolSeparator {}
+                        ToolButton {
+                            action: bulletListAction
+                            text: "•"
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Bulleted list (%1)").arg(bulletListAction.shortcut)
+                        }
+                        ToolButton {
+                            action: numberedListAction
+                            text: "1."
+                            focusPolicy: Qt.NoFocus
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Numbered list (%1)").arg(numberedListAction.shortcut)
+                        }
                     }
                     Item {
                         Layout.fillWidth: true
+                    }
+                    TextField {
+                        id: searchField
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 100
+                        Layout.maximumWidth: 240
+                        Layout.preferredWidth: 240
+                        placeholderText: qsTr("Search notes")
+                        rightPadding: (text !== "" ? clearButton.width + matchCount.width + 6 : 0) + 8
+                        onTextChanged: window.setSearchText(text)
+                        Keys.onReturnPressed: event => window.findNote(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+                        Keys.onEnterPressed: event => window.findNote(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+                        Keys.onEscapePressed: {
+                            text = ""
+                            editor.forceActiveFocus()
+                        }
+
+                        // e.g. 2/5 while on the second of five matching
+                        // notes, or –/5 while on a note that doesn't match.
+                        Label {
+                            id: matchCount
+                            anchors.right: clearButton.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: searchField.text !== ""
+                            opacity: 0.7
+                            text: {
+                                const matches = notesModel.matchingIds
+                                const index = matches.indexOf(window.currentId)
+                                return qsTr("%1/%2").arg(index >= 0 ? index + 1 : "–").arg(matches.length)
+                            }
+                        }
+                        // Doesn't take focus, so clearing the search leaves
+                        // it wherever it was, e.g. in the editor.
+                        ToolButton {
+                            id: clearButton
+                            anchors.right: parent.right
+                            anchors.rightMargin: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: parent.height - 6
+                            width: height
+                            padding: 0
+                            visible: searchField.text !== ""
+                            text: "✕"
+                            focusPolicy: Qt.NoFocus
+                            Accessible.name: qsTr("Clear search")
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Clear search (Esc)")
+                            onClicked: searchField.clear()
+                        }
+                    }
+                    ToolButton {
+                        action: findPreviousAction
+                        text: "↑"
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Previous matching note (Shift+Enter)")
+                    }
+                    ToolButton {
+                        action: findNextAction
+                        text: "↓"
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Next matching note (Enter)")
                     }
                 }
             }

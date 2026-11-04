@@ -5,6 +5,7 @@ A notes app that aims to be simple, written in Qt (QML)/C++.
 Features include:
 * Making notes (auto-saved while typing)
 * Formatting and export to Markdown
+* Search across notes, with matches highlighted
 * Zoom in/out
 * Common keyboard shortcuts (press `Ctrl`+`/` or use Menu>Help>Keyboard Shortcuts to see them)
 * Import/Export (saved as a ZIP file)

@@ -54,6 +54,10 @@ Dialog {
         rows.push({ section: editing, name: qsTr("Outdent or end the list, on an empty item"), sequence: "Return", keys: "" })
         const noteList = qsTr("Note List")
         rows.push({ section: noteList, name: qsTr("Delete the selected note"), sequence: "Delete", keys: "" })
+        const search = qsTr("Search Field")
+        rows.push({ section: search, name: qsTr("Next matching note"), sequence: "Return", keys: "" })
+        rows.push({ section: search, name: qsTr("Previous matching note"), sequence: "Shift+Return", keys: "" })
+        rows.push({ section: search, name: qsTr("Clear the search"), sequence: "Esc", keys: "" })
 
         list.model = rows
     }

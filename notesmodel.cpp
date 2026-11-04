@@ -166,6 +166,40 @@ QStringList NotesModel::pinnedIds() const
     return ids;
 }
 
+QString NotesModel::searchText() const
+{
+    return m_searchText;
+}
+
+void NotesModel::setSearchText(const QString &text)
+{
+    if (text == m_searchText)
+        return;
+    m_searchText = text;
+    emit searchTextChanged();
+    updateMatches();
+}
+
+QStringList NotesModel::matchingIds() const
+{
+    return m_matchingIds;
+}
+
+QString NotesModel::adjacentMatch(const QString &id, int step) const
+{
+    step = step < 0 ? -1 : 1;
+    const int count = int(m_notes.size());
+    int row = indexOf(id);
+    if (row < 0)
+        row = step > 0 ? -1 : count;
+    for (int i = 1; i <= count; ++i) {
+        const Note &note = m_notes.at(((row + step * i) % count + count) % count);
+        if (matches(note))
+            return note.id;
+    }
+    return {};
+}
+
 QString NotesModel::createNote()
 {
     Note note{ QUuid::createUuid().toString(QUuid::WithoutBraces), QString(), QString(),
@@ -192,6 +226,7 @@ void NotesModel::removeNote(const QString &id)
     m_notes.removeAt(row);
     endRemoveRows();
     emit countChanged();
+    updateMatches();
     if (wasPinned) {
         savePinned();
         emit pinnedIdsChanged();
@@ -223,6 +258,7 @@ void NotesModel::setText(const QString &id, const QString &text)
     row = moveToSortedRow(row);
     const QModelIndex idx = index(row);
     emit dataChanged(idx, idx, { Qt::DisplayRole, TitleRole, PreviewRole, ModifiedRole });
+    updateMatches();
 
     m_dirty.insert(id);
     // Don't restart a running timer: continuous typing still gets saved
@@ -259,6 +295,7 @@ void NotesModel::setPinned(const QString &id, bool pinned)
     row = moveToSortedRow(row);
     const QModelIndex idx = index(row);
     emit dataChanged(idx, idx, { PinnedRole });
+    updateMatches();
     savePinned();
     emit pinnedIdsChanged();
 }
@@ -380,6 +417,7 @@ QVariantMap NotesModel::importNotes(const QUrl &file)
     }
     std::sort(m_notes.begin(), m_notes.end(), &NotesModel::comesBefore);
     endResetModel();
+    updateMatches();
 
     if (added > 0)
         emit countChanged();
@@ -401,6 +439,11 @@ QString NotesModel::titleOf(const Note &note)
 {
     const QStringList lines = leadingLines(note.plainText, 1);
     return lines.isEmpty() ? tr("New Note") : lines.first();
+}
+
+bool NotesModel::matches(const Note &note) const
+{
+    return !m_searchText.isEmpty() && note.plainText.contains(m_searchText, Qt::CaseInsensitive);
 }
 
 bool NotesModel::comesBefore(const Note &a, const Note &b)
@@ -527,4 +570,19 @@ void NotesModel::savePinned() const
 QString NotesModel::filePath(const QString &id) const
 {
     return m_dir.filePath(id + QStringLiteral(".md"));
+}
+
+// Brings matchingIds up to date after the search text, a note's text or the
+// order of the notes changed.
+void NotesModel::updateMatches()
+{
+    QStringList ids;
+    for (const Note &note : std::as_const(m_notes)) {
+        if (matches(note))
+            ids.append(note.id);
+    }
+    if (ids == m_matchingIds)
+        return;
+    m_matchingIds = ids;
+    emit matchingIdsChanged();
 }
