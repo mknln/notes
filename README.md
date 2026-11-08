@@ -6,6 +6,7 @@ Features include:
 * Making notes (auto-saved while typing)
 * Formatting and export to Markdown
 * Search across notes, with matches highlighted
+* Isolate a note, hiding the others, e.g. while sharing your screen
 * Zoom in/out
 * Common keyboard shortcuts (press `Ctrl`+`/` or use Menu>Help>Keyboard Shortcuts to see them)
 * Import/Export (saved as a ZIP file)

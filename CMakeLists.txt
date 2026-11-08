@@ -34,6 +34,7 @@ qt_add_qml_module(qtnotes
         NoteListDelegate.qml
         ShortcutsDialog.qml
     SOURCES
+        notefiltermodel.h notefiltermodel.cpp
         notesmodel.h notesmodel.cpp
         searchhighlighter.h searchhighlighter.cpp
         textformatter.h textformatter.cpp

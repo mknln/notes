@@ -12,13 +12,37 @@ ApplicationWindow {
     // Notes are tracked by id rather than row, because editing a note moves
     // it to the top of the list.
     property string currentId: notesModel.idAt(0)
+    // The note shown on its own while "Isolate Note" is on, or empty. While
+    // it's set, nothing shows other notes, e.g. while sharing the screen: the
+    // note list only has this note, and searching and moving between notes
+    // stay within it. It's set even if the note is deleted, until the user
+    // shows all notes again.
+    property string isolatedId
+    // The notes that match the search and may be shown.
+    readonly property var searchMatches: isolatedId
+            ? notesModel.matchingIds.filter(id => id === isolatedId)
+            : notesModel.matchingIds
 
     // The window is sized and shown in Component.onCompleted.
     title: qsTr("Notes")
 
     function newNote() {
         currentId = notesModel.createNote()
+        // The new note is isolated in place of the old one, so the list
+        // stays hidden.
+        if (isolatedId)
+            isolatedId = currentId
         editor.forceActiveFocus()
+    }
+
+    function isolateNote(id) {
+        currentId = id
+        isolatedId = id
+    }
+
+    function showAllNotes() {
+        isolatedId = ""
+        noteList.positionViewAtIndex(notesModel.indexOf(currentId), ListView.Contain)
     }
 
     function requestDelete(id) {
@@ -49,7 +73,7 @@ ApplicationWindow {
             showMessage(qsTr("Import Failed"), result.error)
             return
         }
-        if (!currentId)
+        if (!currentId && !isolatedId)
             currentId = notesModel.idAt(0)
         const lines = []
         if (result.added > 0)
@@ -83,7 +107,8 @@ ApplicationWindow {
     // search text, or stays on the current note if it's the only one, and
     // shows the first match in it.
     function findNote(step) {
-        const id = notesModel.adjacentMatch(currentId, step)
+        const id = isolatedId ? (searchMatches.length > 0 ? isolatedId : "")
+                              : notesModel.adjacentMatch(currentId, step)
         if (!id)
             return
         currentId = id
@@ -104,7 +129,7 @@ ApplicationWindow {
         // current note is checked.
         notesModel.searchText = text
         searchHighlighter.searchText = text
-        if (notesModel.matchingIds.includes(currentId))
+        if (searchMatches.includes(currentId))
             showFirstMatch()
     }
 
@@ -115,8 +140,10 @@ ApplicationWindow {
     function deleteNote(id) {
         const row = notesModel.indexOf(id)
         notesModel.removeNote(id)
-        if (id === currentId)
-            currentId = notesModel.idAt(Math.min(row, notesModel.count - 1))
+        if (id !== currentId)
+            return
+        // An isolated note isn't replaced by another one, which would show it.
+        currentId = isolatedId ? "" : notesModel.idAt(Math.min(row, notesModel.count - 1))
     }
 
     // Set while a note's text is put into the editor, so that doesn't count
@@ -286,6 +313,11 @@ ApplicationWindow {
                 enabled: window.currentId !== ""
                 onTriggered: notesModel.setPinned(window.currentId, !window.isPinned(window.currentId))
             }
+            Action {
+                text: window.isolatedId ? qsTr("&Show All Notes") : qsTr("&Isolate Note")
+                enabled: window.isolatedId !== "" || window.currentId !== ""
+                onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(window.currentId)
+            }
             MenuSeparator {}
             Action {
                 text: qsTr("&Delete Note")
@@ -297,13 +329,13 @@ ApplicationWindow {
             Action {
                 text: qsTr("Pre&vious Note")
                 shortcut: "Ctrl+PgUp"
-                enabled: !noteList.activeFocus
+                enabled: !noteList.activeFocus && !window.isolatedId
                 onTriggered: window.selectAdjacentNote(-1)
             }
             Action {
                 text: qsTr("Ne&xt Note")
                 shortcut: "Ctrl+PgDown"
-                enabled: !noteList.activeFocus
+                enabled: !noteList.activeFocus && !window.isolatedId
                 onTriggered: window.selectAdjacentNote(1)
             }
             MenuSeparator {}
@@ -319,14 +351,14 @@ ApplicationWindow {
                 id: findNextAction
                 text: qsTr("Next &Match")
                 shortcut: StandardKey.FindNext
-                enabled: notesModel.matchingIds.length > 0
+                enabled: window.searchMatches.length > 0
                 onTriggered: window.findNote(1)
             }
             Action {
                 id: findPreviousAction
                 text: qsTr("Previous Matc&h")
                 shortcut: StandardKey.FindPrevious
-                enabled: notesModel.matchingIds.length > 0
+                enabled: window.searchMatches.length > 0
                 onTriggered: window.findNote(-1)
             }
         }
@@ -483,10 +515,21 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.leftMargin: 8
 
+                    // While a note is isolated, the count of notes isn't shown
+                    // either.
                     Label {
                         Layout.fillWidth: true
-                        text: window.noteCount(notesModel.count)
+                        text: window.isolatedId ? qsTr("Isolated note") : window.noteCount(notesModel.count)
+                        elide: Text.ElideRight
                         opacity: 0.7
+                    }
+                    ToolButton {
+                        visible: window.isolatedId !== ""
+                        text: "✕"
+                        Accessible.name: qsTr("Show all notes")
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Show all notes")
+                        onClicked: window.showAllNotes()
                     }
                     ToolButton {
                         text: "+"
@@ -505,7 +548,10 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: notesModel
+                model: NoteFilterModel {
+                    sourceModel: notesModel
+                    isolatedId: window.isolatedId
+                }
                 ScrollBar.vertical: ScrollBar {}
                 // Clicking a note gives the list focus, so this only applies
                 // while the list is being used, not while typing in the editor.
@@ -625,7 +671,7 @@ ApplicationWindow {
                             visible: searchField.text !== ""
                             opacity: 0.7
                             text: {
-                                const matches = notesModel.matchingIds
+                                const matches = window.searchMatches
                                 const index = matches.indexOf(window.currentId)
                                 return qsTr("%1/%2").arg(index >= 0 ? index + 1 : "–").arg(matches.length)
                             }
@@ -769,6 +815,10 @@ ApplicationWindow {
         MenuItem {
             text: window.isPinned(noteMenu.noteId) ? qsTr("Unpin Note") : qsTr("Pin Note")
             onTriggered: notesModel.setPinned(noteMenu.noteId, !window.isPinned(noteMenu.noteId))
+        }
+        MenuItem {
+            text: window.isolatedId ? qsTr("Show All Notes") : qsTr("Isolate Note")
+            onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(noteMenu.noteId)
         }
         MenuSeparator {}
         MenuItem {
