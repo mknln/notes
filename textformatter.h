@@ -12,6 +12,10 @@
 // the editor's so the state properties follow the cursor.
 
 //
+// Bold, italic and strikethrough are on for a selection if all of its text
+// has them, so toggling one on a partly formatted selection applies it to all
+// of the text.
+//
 // Toggling bold, italic or strikethrough with nothing selected applies to the
 // next character typed at the cursor; text typed after it then inherits the
 // format as usual.
@@ -143,6 +147,12 @@ private:
     QTextDocument *textDocument() const;
     QTextCursor cursor() const;
     QTextCharFormat charFormat() const;
+    // Whether `has` is true of the text the bold, italic and strikethrough
+    // commands apply to: all of the selected text, as in most word
+    // processors, or the text typed at the cursor if nothing is selected.
+    // Otherwise a selection would show the format of the character after it,
+    // e.g. at the start of the next line.
+    bool formatHas(bool (*has)(const QTextCharFormat &format)) const;
     void mergeCharFormat(const QTextCharFormat &format);
     void onContentsChange(int position, int charsRemoved, int charsAdded);
     void onUndoCommandAdded();

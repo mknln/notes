@@ -575,7 +575,7 @@ void TextFormatter::setSelectionEnd(int position)
 
 bool TextFormatter::bold() const
 {
-    return charFormat().fontWeight() >= QFont::Bold;
+    return formatHas(emphases[0].has);
 }
 
 void TextFormatter::setBold(bool bold)
@@ -587,7 +587,7 @@ void TextFormatter::setBold(bool bold)
 
 bool TextFormatter::italic() const
 {
-    return charFormat().fontItalic();
+    return formatHas(emphases[1].has);
 }
 
 void TextFormatter::setItalic(bool italic)
@@ -599,7 +599,7 @@ void TextFormatter::setItalic(bool italic)
 
 bool TextFormatter::strikeOut() const
 {
-    return charFormat().fontStrikeOut();
+    return formatHas(emphases[2].has);
 }
 
 void TextFormatter::setStrikeOut(bool strikeOut)
@@ -967,6 +967,32 @@ QTextCharFormat TextFormatter::charFormat() const
     return c.charFormat();
 }
 
+bool TextFormatter::formatHas(bool (*has)(const QTextCharFormat &format)) const
+{
+    const QTextCursor c = cursor();
+    if (!c.hasSelection())
+        return has(charFormat());
+
+    // The line breaks between blocks aren't in their fragments, so they don't
+    // count.
+    const int start = c.selectionStart();
+    const int end = c.selectionEnd();
+    bool anyText = false;
+    for (QTextBlock block = textDocument()->findBlock(start); block.isValid() && block.position() < end;
+         block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (fragment.position() + fragment.length() <= start || fragment.position() >= end)
+                continue;
+            if (!has(fragment.charFormat()))
+                return false;
+            anyText = true;
+        }
+    }
+    // Only empty lines are selected.
+    return anyText || has(c.charFormat());
+}
+
 void TextFormatter::mergeCharFormat(const QTextCharFormat &format)
 {
     QTextCursor c = cursor();
@@ -974,7 +1000,27 @@ void TextFormatter::mergeCharFormat(const QTextCharFormat &format)
         return;
 
     if (c.hasSelection()) {
-        c.mergeCharFormat(format);
+        // Applied to the selected text of each block, leaving out the line
+        // breaks between blocks, e.g. at the end of a line selected with a
+        // triple click. A line break's format is the next block's character
+        // format, which its list marker is drawn with, so striking out a
+        // selected list item would strike out the next item's bullet too.
+        QTextDocument *doc = textDocument();
+        const int start = c.selectionStart();
+        const int end = c.selectionEnd();
+        c.beginEditBlock();
+        for (QTextBlock block = doc->findBlock(start); block.isValid() && block.position() < end;
+             block = block.next()) {
+            const int from = qMax(start, block.position());
+            const int to = qMin(end, block.position() + block.length() - 1);
+            if (from >= to)
+                continue;
+            QTextCursor text(doc);
+            text.setPosition(from);
+            text.setPosition(to, QTextCursor::KeepAnchor);
+            text.mergeCharFormat(format);
+        }
+        c.endEditBlock();
     } else {
         if (c.position() != m_pendingPosition)
             m_pendingFormat = c.charFormat();
