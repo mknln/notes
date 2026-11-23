@@ -23,6 +23,10 @@
 // All notes can be exported to a zip file and imported from one: see
 // exportNotes() and importNotes().
 //
+// Removed notes are kept in memory for five minutes, or until the next removal
+// or until the app quits, so the last removal can be undone: see
+// restoreRemoved().
+//
 // Setting searchText finds the notes whose text contains it, ignoring case:
 // see matchingIds and adjacentMatch().
 class NotesModel : public QAbstractListModel
@@ -36,6 +40,8 @@ class NotesModel : public QAbstractListModel
     // The ids of the notes that contain searchText, in list order. Kept up to
     // date as notes are edited and move. Empty if searchText is.
     Q_PROPERTY(QStringList matchingIds READ matchingIds NOTIFY matchingIdsChanged)
+    // How many notes restoreRemoved() would put back.
+    Q_PROPERTY(int removedCount READ removedCount NOTIFY removedCountChanged)
 
 public:
     enum Roles {
@@ -58,9 +64,16 @@ public:
     QString searchText() const;
     void setSearchText(const QString &text);
     QStringList matchingIds() const;
+    int removedCount() const;
 
     Q_INVOKABLE QString createNote();
-    Q_INVOKABLE void removeNote(const QString &id);
+    // Deletes the notes and their files, keeping the notes in memory only,
+    // in place of the ones removed before, for restoreRemoved().
+    Q_INVOKABLE void removeNotes(const QStringList &ids);
+    // Puts back the notes removed last, with the text, modification time and
+    // pinned state they had, and returns their ids. A note that's here again,
+    // e.g. because it was imported since, is left as it is.
+    Q_INVOKABLE QStringList restoreRemoved();
     Q_INVOKABLE QString text(const QString &id) const;
     Q_INVOKABLE void setText(const QString &id, const QString &text);
     Q_INVOKABLE QString title(const QString &id) const;
@@ -93,6 +106,7 @@ signals:
     void pinnedIdsChanged();
     void searchTextChanged();
     void matchingIdsChanged();
+    void removedCountChanged();
     // importNotes() replaced the note's text, so an editor showing it should
     // load it again.
     void noteReplaced(const QString &id);
@@ -121,6 +135,7 @@ private:
     void savePinned() const;
     QString filePath(const QString &id) const;
     void updateMatches();
+    void discardRemoved();
 
     QList<Note> m_notes;
     QDir m_dir;
@@ -128,4 +143,10 @@ private:
     QTimer m_saveTimer;
     QString m_searchText;
     QStringList m_matchingIds;
+    // The notes removed last. Only in memory, so they're gone once the app
+    // quits.
+    QList<Note> m_removed;
+    // Discards m_removed when it fires, so removed notes don't stay in
+    // memory for longer than they can be restored.
+    QTimer m_removedTimer;
 };

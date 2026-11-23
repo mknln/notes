@@ -36,7 +36,7 @@ ApplicationWindow {
     }
 
     function isolateNote(id) {
-        currentId = id
+        selectOnly(id)
         isolatedId = id
     }
 
@@ -45,9 +45,12 @@ ApplicationWindow {
         noteList.positionViewAtIndex(notesModel.indexOf(currentId), ListView.Contain)
     }
 
-    function requestDelete(id) {
-        deleteDialog.noteId = id
-        deleteDialog.noteTitle = notesModel.title(id)
+    // Asks to delete the notes with `ids`, after confirming.
+    function requestDelete(ids) {
+        if (ids.length === 0)
+            return
+        deleteDialog.noteIds = ids
+        deleteDialog.noteTitle = notesModel.title(ids[0])
         deleteDialog.open()
     }
 
@@ -95,6 +98,86 @@ ApplicationWindow {
         noteList.positionViewAtIndex(row, ListView.Contain)
     }
 
+    // The notes selected in the list, which Delete applies to. The current
+    // note, shown in the editor, is always one of them. Any change of the
+    // current note, other than by the functions below, selects only it.
+    property var selectedIds: []
+    // Where a Shift+click or Shift+arrow range starts: the last note clicked
+    // or moved to without Shift.
+    property string anchorId
+    // Set while the functions below change the current note, so the
+    // selection they set isn't reset.
+    property bool keepSelection: false
+
+    function setCurrentKeepingSelection(id) {
+        keepSelection = true
+        currentId = id
+        keepSelection = false
+    }
+
+    // Selects only the note `id` and makes it current, as a plain click does.
+    function selectOnly(id) {
+        currentId = id
+        selectedIds = id ? [id] : []
+        anchorId = id
+    }
+
+    // Adds the note `id` to the selection, or removes it, as Ctrl+click does.
+    // The last selected note can't be removed: something is always current.
+    function toggleSelected(id) {
+        const index = selectedIds.indexOf(id)
+        if (index < 0) {
+            selectedIds = selectedIds.concat([id])
+            setCurrentKeepingSelection(id)
+        } else if (selectedIds.length > 1) {
+            const ids = selectedIds.filter(selected => selected !== id)
+            selectedIds = ids
+            if (id === currentId)
+                setCurrentKeepingSelection(ids[ids.length - 1])
+        }
+        anchorId = id
+    }
+
+    // Selects the notes from the anchor to the note `id`, in list order, and
+    // makes `id` current, as Shift+click does.
+    function selectRange(id) {
+        let from = notesModel.indexOf(anchorId)
+        const to = notesModel.indexOf(id)
+        if (from < 0) {
+            from = to
+            anchorId = id
+        }
+        const ids = []
+        for (let row = Math.min(from, to); row <= Math.max(from, to); ++row)
+            ids.push(notesModel.idAt(row))
+        selectedIds = ids
+        setCurrentKeepingSelection(id)
+    }
+
+    function clickNote(id, modifiers) {
+        if (modifiers & Qt.ShiftModifier)
+            selectRange(id)
+        else if (modifiers & Qt.ControlModifier)
+            toggleSelected(id)
+        else
+            selectOnly(id)
+    }
+
+    // Moves to the note at `row` in the list, or the nearest one there is,
+    // scrolling the list to show it. With `extend`, selects the range from
+    // the anchor to it, as with Shift+arrows; otherwise only it.
+    function moveInList(row, extend) {
+        if (notesModel.count === 0)
+            return
+        row = Math.max(0, Math.min(notesModel.count - 1, row))
+        const id = notesModel.idAt(row)
+        if (extend)
+            selectRange(id)
+        else
+            selectOnly(id)
+        noteList.positionViewAtIndex(row, ListView.Contain)
+    }
+
     // Zooms the editor's text by `step`, e.g. 0.1 for 10% bigger, within the
     // zoom slider's range. Rounded to the slider's steps, so repeated steps
     // don't drift.
@@ -137,13 +220,40 @@ ApplicationWindow {
         return notesModel.pinnedIds.includes(id)
     }
 
-    function deleteNote(id) {
-        const row = notesModel.indexOf(id)
-        notesModel.removeNote(id)
-        if (id !== currentId)
+    function deleteNotes(ids) {
+        // The note that ends up in the first deleted note's row is selected
+        // next.
+        const row = Math.min(...ids.map(id => notesModel.indexOf(id)).filter(row => row >= 0))
+        notesModel.removeNotes(ids)
+        // The list has the focus afterwards, for Ctrl+Z, even if the note
+        // was deleted from the menu while typing in it.
+        noteList.forceActiveFocus()
+        if (!ids.includes(currentId)) {
+            selectedIds = selectedIds.filter(id => !ids.includes(id))
             return
+        }
         // An isolated note isn't replaced by another one, which would show it.
-        currentId = isolatedId ? "" : notesModel.idAt(Math.min(row, notesModel.count - 1))
+        selectOnly(isolatedId ? "" : notesModel.idAt(Math.min(row, notesModel.count - 1)))
+    }
+
+    // Puts back the notes deleted last and selects them.
+    function undoDelete() {
+        const ids = notesModel.restoreRemoved()
+        if (ids.length === 0)
+            return
+        noteList.forceActiveFocus()
+        // Notes deleted before a note was isolated stay out of sight.
+        if (isolatedId) {
+            if (ids.includes(isolatedId))
+                selectOnly(isolatedId)
+            return
+        }
+        const rows = ids.map(id => notesModel.indexOf(id))
+        const first = notesModel.idAt(Math.min(...rows))
+        selectedIds = ids
+        setCurrentKeepingSelection(first)
+        anchorId = first
+        noteList.positionViewAtIndex(notesModel.indexOf(first), ListView.Contain)
     }
 
     // Set while a note's text is put into the editor, so that doesn't count
@@ -186,7 +296,14 @@ ApplicationWindow {
         notesModel.setText(currentId, markdown)
     }
 
-    onCurrentIdChanged: if (ready) loadNote()
+    onCurrentIdChanged: {
+        if (!keepSelection) {
+            selectedIds = currentId ? [currentId] : []
+            anchorId = currentId
+        }
+        if (ready)
+            loadNote()
+    }
     Component.onCompleted: {
         // A share of the screen, which comes to about 1100x700 on a 1920x1080
         // screen, so the window looks the same size on screens of any
@@ -310,19 +427,28 @@ ApplicationWindow {
             title: qsTr("&Note")
             Action {
                 text: window.isPinned(window.currentId) ? qsTr("Un&pin Note") : qsTr("&Pin Note")
-                enabled: window.currentId !== ""
+                enabled: window.currentId !== "" && window.selectedIds.length <= 1
                 onTriggered: notesModel.setPinned(window.currentId, !window.isPinned(window.currentId))
             }
             Action {
                 text: window.isolatedId ? qsTr("&Show All Notes") : qsTr("&Isolate Note")
-                enabled: window.isolatedId !== "" || window.currentId !== ""
+                enabled: window.isolatedId !== "" || (window.currentId !== "" && window.selectedIds.length <= 1)
                 onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(window.currentId)
             }
             MenuSeparator {}
             Action {
-                text: qsTr("&Delete Note")
-                enabled: window.currentId !== ""
-                onTriggered: window.requestDelete(window.currentId)
+                text: window.selectedIds.length > 1 ? qsTr("&Delete %1 Notes").arg(window.selectedIds.length)
+                                                    : qsTr("&Delete Note")
+                enabled: window.selectedIds.length > 0
+                onTriggered: window.requestDelete(window.selectedIds)
+            }
+            // Its shortcut, Ctrl+Z, is handled by the note list, so the
+            // editor keeps Ctrl+Z for undoing typing.
+            Action {
+                text: notesModel.removedCount > 1 ? qsTr("&Undo Delete (%1 Notes)").arg(notesModel.removedCount)
+                                                  : qsTr("&Undo Delete")
+                enabled: notesModel.removedCount > 0
+                onTriggered: window.undoDelete()
             }
             MenuSeparator {}
             // Left to the note list while it has focus.
@@ -545,6 +671,8 @@ ApplicationWindow {
 
             ListView {
                 id: noteList
+                // So its keys work from the start.
+                focus: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -553,18 +681,55 @@ ApplicationWindow {
                     isolatedId: window.isolatedId
                 }
                 ScrollBar.vertical: ScrollBar {}
-                // Clicking a note gives the list focus, so this only applies
+                // Clicking a note gives the list focus, so these only apply
                 // while the list is being used, not while typing in the editor.
-                Keys.onDeletePressed: if (window.currentId) window.requestDelete(window.currentId)
+                Keys.onDeletePressed: window.requestDelete(window.selectedIds)
+                // Arrows, Page Up/Down, Home and End move the selection;
+                // with Shift they extend it. An isolated note is the only one
+                // in the list, so there's nowhere to move.
+                Keys.onPressed: event => {
+                    if (event.matches(StandardKey.Undo)) {
+                        event.accepted = true
+                        window.undoDelete()
+                        return
+                    }
+                    const row = notesModel.indexOf(window.currentId)
+                    let target
+                    switch (event.key) {
+                    case Qt.Key_Up: target = row - 1; break
+                    case Qt.Key_Down: target = row + 1; break
+                    // Ctrl+Page Up/Down are Previous and Next Note, which
+                    // are left to the list.
+                    case Qt.Key_PageUp: target = row - (event.modifiers & Qt.ControlModifier ? 1 : pageRows()); break
+                    case Qt.Key_PageDown: target = row + (event.modifiers & Qt.ControlModifier ? 1 : pageRows()); break
+                    case Qt.Key_Home: target = 0; break
+                    case Qt.Key_End: target = notesModel.count - 1; break
+                    default: return
+                    }
+                    event.accepted = true
+                    if (!window.isolatedId)
+                        window.moveInList(target, event.modifiers & Qt.ShiftModifier)
+                }
+
+                // How many rows Page Up/Down move: one less than fit in the
+                // list, so the row moved from stays in view. The rows are the
+                // same height.
+                function pageRows() {
+                    const item = itemAtIndex(indexAt(0, contentY))
+                    return item ? Math.max(1, Math.floor(height / item.height) - 1) : 1
+                }
 
                 delegate: NoteListDelegate {
-                    selected: noteId === window.currentId
-                    onClicked: {
-                        window.currentId = noteId
+                    selected: window.selectedIds.includes(noteId)
+                    onSelectRequested: (clickedId, modifiers) => {
+                        window.clickNote(clickedId, modifiers)
                         noteList.forceActiveFocus()
                     }
+                    // Right-clicking a selected note keeps the selection, so
+                    // the menu applies to it; another note is selected alone.
                     onContextMenuRequested: clickedId => {
-                        window.currentId = clickedId
+                        if (!window.selectedIds.includes(clickedId))
+                            window.selectOnly(clickedId)
                         noteMenu.noteId = clickedId
                         noteMenu.popup()
                     }
@@ -814,16 +979,19 @@ ApplicationWindow {
 
         MenuItem {
             text: window.isPinned(noteMenu.noteId) ? qsTr("Unpin Note") : qsTr("Pin Note")
+            enabled: window.selectedIds.length <= 1
             onTriggered: notesModel.setPinned(noteMenu.noteId, !window.isPinned(noteMenu.noteId))
         }
         MenuItem {
             text: window.isolatedId ? qsTr("Show All Notes") : qsTr("Isolate Note")
+            enabled: window.isolatedId !== "" || window.selectedIds.length <= 1
             onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(noteMenu.noteId)
         }
         MenuSeparator {}
         MenuItem {
-            text: qsTr("Delete Note")
-            onTriggered: window.requestDelete(noteMenu.noteId)
+            text: window.selectedIds.length > 1 ? qsTr("Delete %1 Notes").arg(window.selectedIds.length)
+                                                : qsTr("Delete Note")
+            onTriggered: window.requestDelete(window.selectedIds)
         }
     }
 
@@ -870,18 +1038,29 @@ ApplicationWindow {
 
     Dialog {
         id: deleteDialog
-        property string noteId
+        property var noteIds: []
+        // Of the first note, which is named if it's the only one.
         property string noteTitle
 
         anchors.centerIn: Overlay.overlay
         modal: true
-        title: qsTr("Delete Note?")
+        title: noteIds.length > 1 ? qsTr("Delete Notes?") : qsTr("Delete Note?")
         standardButtons: Dialog.Ok | Dialog.Cancel
 
-        Label {
-            text: qsTr("“%1” will be permanently deleted.").arg(deleteDialog.noteTitle)
+        ColumnLayout {
+            spacing: 6
+
+            Label {
+                text: deleteDialog.noteIds.length > 1
+                      ? qsTr("%1 will be deleted.").arg(window.noteCount(deleteDialog.noteIds.length))
+                      : qsTr("“%1” will be deleted.").arg(deleteDialog.noteTitle)
+            }
+            Label {
+                text: qsTr("You can undo this for 5 minutes, until you delete again or quit.")
+                opacity: 0.7
+            }
         }
 
-        onAccepted: window.deleteNote(noteId)
+        onAccepted: window.deleteNotes(noteIds)
     }
 }

@@ -38,6 +38,17 @@ QStringList leadingLines(const QString &text, int count)
     return lines;
 }
 
+// Overwrites the characters of `text`, if this is the only copy of them, and
+// empties it, so a removed note's text is less likely to stay in memory
+// after it's released. Best effort only: other copies, e.g. in the editor's
+// document or in memory that's already been released, aren't reached.
+void wipe(QString &text)
+{
+    if (text.isDetached())
+        text.fill(u'\0');
+    text = QString();
+}
+
 QString markdownToPlainText(const QString &markdown)
 {
     QTextDocument doc;
@@ -101,6 +112,13 @@ NotesModel::NotesModel(QObject *parent)
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(750ms);
     connect(&m_saveTimer, &QTimer::timeout, this, &NotesModel::flush);
+
+    m_removedTimer.setSingleShot(true);
+    m_removedTimer.setInterval(5min);
+    connect(&m_removedTimer, &QTimer::timeout, this, [this] {
+        discardRemoved();
+        emit removedCountChanged();
+    });
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &NotesModel::flush);
 
     load();
@@ -109,6 +127,7 @@ NotesModel::NotesModel(QObject *parent)
 NotesModel::~NotesModel()
 {
     flush();
+    discardRemoved();
 }
 
 int NotesModel::rowCount(const QModelIndex &parent) const
@@ -215,26 +234,87 @@ QString NotesModel::createNote()
     return note.id;
 }
 
-void NotesModel::removeNote(const QString &id)
+void NotesModel::removeNotes(const QStringList &ids)
 {
-    const int row = indexOf(id);
-    if (row < 0)
+    QList<Note> removed;
+    bool pinnedChanged = false;
+    for (const QString &id : ids) {
+        const int row = indexOf(id);
+        if (row < 0)
+            continue;
+        beginRemoveRows({}, row, row);
+        removed.append(m_notes.takeAt(row));
+        endRemoveRows();
+        pinnedChanged |= removed.last().pinned;
+        // The note's latest text is kept with it, so an unsaved edit is
+        // restored too.
+        m_dirty.remove(id);
+        if (!QFile::remove(filePath(id)))
+            qWarning("Could not delete note file %s", qPrintable(filePath(id)));
+    }
+    if (removed.isEmpty())
         return;
 
-    const bool wasPinned = m_notes.at(row).pinned;
-    beginRemoveRows({}, row, row);
-    m_notes.removeAt(row);
-    endRemoveRows();
+    discardRemoved();
+    m_removed = removed;
+    m_removedTimer.start();
+    emit removedCountChanged();
     emit countChanged();
     updateMatches();
-    if (wasPinned) {
+    if (pinnedChanged) {
         savePinned();
         emit pinnedIdsChanged();
     }
+}
 
-    m_dirty.remove(id);
-    if (!QFile::remove(filePath(id)))
-        qWarning("Could not delete note file %s", qPrintable(filePath(id)));
+QStringList NotesModel::restoreRemoved()
+{
+    QStringList ids;
+    bool pinnedChanged = false;
+    for (const Note &note : std::as_const(m_removed)) {
+        if (indexOf(note.id) >= 0)
+            continue;
+        // At the row its modification time puts it at, which is where it
+        // was, unless other notes have been edited since.
+        const int row = sortedRow(note);
+        beginInsertRows({}, row, row);
+        m_notes.insert(row, note);
+        endInsertRows();
+        if (save(note))
+            keepModifiedTime(note);
+        pinnedChanged |= note.pinned;
+        ids.append(note.id);
+    }
+    // The notes' text is in m_notes now, so it isn't wiped.
+    m_removed.clear();
+    m_removedTimer.stop();
+    emit removedCountChanged();
+    if (ids.isEmpty())
+        return ids;
+
+    emit countChanged();
+    updateMatches();
+    if (pinnedChanged) {
+        savePinned();
+        emit pinnedIdsChanged();
+    }
+    return ids;
+}
+
+int NotesModel::removedCount() const
+{
+    return int(m_removed.size());
+}
+
+// Forgets the notes removed last, wiping their text.
+void NotesModel::discardRemoved()
+{
+    for (Note &note : m_removed) {
+        wipe(note.text);
+        wipe(note.plainText);
+    }
+    m_removed.clear();
+    m_removedTimer.stop();
 }
 
 QString NotesModel::text(const QString &id) const

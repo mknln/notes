@@ -17,6 +17,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$repo/build/deb/$(echo "$image" | tr ':/' '--')
 mkdir -p "$out"
 
+echo "Starting docker container..."
 # The repository is mounted read-only and copied, leaving out local build
 # folders and settings, so the build can't change it.
 docker run --rm \

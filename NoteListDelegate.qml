@@ -12,9 +12,15 @@ ItemDelegate {
     required property bool pinned
     required property bool selected
 
+    // Clicked with the left button. `modifiers` are the keys held, for
+    // Ctrl+click and Shift+click selection; ItemDelegate's clicked() doesn't
+    // say.
+    signal selectRequested(string noteId, int modifiers)
     signal contextMenuRequested(string noteId, string title)
 
     width: ListView.view.width
+    // The list keeps the focus, for its keys, rather than the clicked note.
+    focusPolicy: Qt.NoFocus
     highlighted: selected
 
     function formatModified(when) {
@@ -59,6 +65,10 @@ ItemDelegate {
         }
     }
 
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        onTapped: root.selectRequested(root.noteId, point.modifiers)
+    }
     TapHandler {
         acceptedButtons: Qt.RightButton
         onTapped: root.contextMenuRequested(root.noteId, root.title)
