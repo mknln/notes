@@ -512,6 +512,18 @@ bool linkAddress(QTextCursor c)
     return true;
 }
 
+// The format of the character at `position`, or none if it's a line break.
+QTextCharFormat characterFormat(const QTextDocument *doc, int position)
+{
+    const QTextBlock block = doc->findBlock(position);
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (position < fragment.position() + fragment.length())
+            return fragment.charFormat();
+    }
+    return {};
+}
+
 } // namespace
 
 TextFormatter::TextFormatter(QObject *parent)
@@ -912,6 +924,25 @@ QString TextFormatter::markdown() const
         if (keep)
             c.insertText(QString(QChar::Nbsp));
     }
+    // Spaces at the end of a line are left out. Reading the Markdown back
+    // drops them anyway, and after a link that's wrapped onto a line of its
+    // own, Qt writes them in place of the blank line that ends the paragraph,
+    // which joins the next line onto this one, e.g. an empty line after a
+    // long web address that was typed with a space after it.
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+        const QString text = block.text();
+        qsizetype end = text.size();
+        while (end > 0 && (text.at(end - 1) == u' ' || text.at(end - 1) == u'\t'))
+            --end;
+        if (end == 0 || end == text.size())
+            continue;
+        if (!copy)
+            copy.reset(doc->clone());
+        QTextCursor c(copy->findBlockByNumber(block.blockNumber()));
+        c.movePosition(QTextCursor::NextCharacter, QTextCursor::MoveAnchor, int(end));
+        c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+        c.removeSelectedText();
+    }
     const auto edgeSpaces = emphasisEdgeSpaces(copy ? copy.data() : doc);
     if (!edgeSpaces.isEmpty()) {
         if (!copy)
@@ -1049,5 +1080,39 @@ void TextFormatter::onContentsChange(int position, int charsRemoved, int charsAd
             c.setCharFormat(pending);
         }
     }
+    if (charsRemoved == 0 && charsAdded > 0)
+        unlinkTypedText(position, charsAdded);
     emit formatChanged();
+}
+
+void TextFormatter::unlinkTypedText(int position, int length)
+{
+    // Text typed at the end of a link gets the link's format, as the
+    // character before it has it, so everything typed after a link would
+    // become part of it, e.g. after Backspace to the link or clicking at the
+    // end of it. Pressing Return there gives the new line the link's format
+    // too. Typing inside a link still adds to it, and text pasted with a link
+    // of its own, e.g. copied from another note, keeps it.
+    QTextDocument *doc = textDocument();
+    const QTextBlock block = doc->findBlock(position);
+    // At the start of a line, the last character of the line before.
+    const int before = position > block.position() ? position - 1 : position - 2;
+    if (before < 0 || position + length >= doc->characterCount())
+        return;
+    const QString href = characterFormat(doc, before).anchorHref();
+    if (href.isEmpty() || characterFormat(doc, position + length).anchorHref() == href)
+        return;
+    for (int i = position; i < position + length; ++i) {
+        if (characterFormat(doc, i).anchorHref() != href)
+            return;
+    }
+
+    QTextCursor c(doc);
+    c.setPosition(position);
+    c.setPosition(position + length, QTextCursor::KeepAnchor);
+    QTextCharFormat format = characterFormat(doc, position);
+    format.setAnchor(false);
+    format.clearProperty(QTextFormat::AnchorHref);
+    format.clearForeground();
+    c.setCharFormat(format);
 }

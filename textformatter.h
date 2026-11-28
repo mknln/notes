@@ -155,6 +155,7 @@ private:
     bool formatHas(bool (*has)(const QTextCharFormat &format)) const;
     void mergeCharFormat(const QTextCharFormat &format);
     void onContentsChange(int position, int charsRemoved, int charsAdded);
+    void unlinkTypedText(int position, int length);
     void onUndoCommandAdded();
 
     QPointer<QQuickTextDocument> m_document;
