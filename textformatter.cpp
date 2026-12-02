@@ -1,5 +1,6 @@
 #include "textformatter.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QFontInfo>
 #include <QGuiApplication>
 #include <QPalette>
@@ -479,29 +480,34 @@ LinkAddress addressBefore(const QString &text, int end)
     return { start, end - start, href };
 }
 
-// If the word before the cursor is a web or email address, types a space and
-// makes the address a link to it. Returns whether it did. Undoing that leaves
-// the address as typed, like startList(). An address that's already part of a
-// link, e.g. because it was typed at the end of one, is left alone.
-bool linkAddress(QTextCursor c)
+// The web or email address before the cursor that typing a space or starting
+// a new line makes a link, with `start` in the document rather than the block.
+// Returns an empty href if there isn't one, or if it's already part of a link,
+// e.g. because it was typed at the end of one.
+LinkAddress addressToLink(const QTextCursor &c)
 {
     const QTextBlock block = c.block();
-    const LinkAddress address = addressBefore(block.text(), c.positionInBlock());
+    LinkAddress address = addressBefore(block.text(), c.positionInBlock());
     if (address.href.isEmpty())
-        return false;
-    const int start = block.position() + address.start;
-    const int end = start + address.length;
+        return {};
+    address.start += block.position();
+    const int end = address.start + address.length;
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const QTextFragment fragment = it.fragment();
-        if (fragment.position() < end && fragment.position() + fragment.length() > start
+        if (fragment.position() < end && fragment.position() + fragment.length() > address.start
             && fragment.charFormat().isAnchor())
-            return false;
+            return {};
     }
+    return address;
+}
 
-    c.insertText(QStringLiteral(" "));
+// Makes `address`, from addressToLink(), a link to its URL, as one undo step.
+void makeLink(QTextDocument *doc, const LinkAddress &address)
+{
+    QTextCursor c(doc);
     c.beginEditBlock();
-    c.setPosition(start);
-    c.setPosition(end, QTextCursor::KeepAnchor);
+    c.setPosition(address.start);
+    c.setPosition(address.start + address.length, QTextCursor::KeepAnchor);
     // The same format QTextDocument::setMarkdown() gives links.
     QTextCharFormat format;
     format.setAnchor(true);
@@ -509,7 +515,27 @@ bool linkAddress(QTextCursor c)
     format.setForeground(QGuiApplication::palette().link());
     c.mergeCharFormat(format);
     c.endEditBlock();
+}
+
+// If the word before the cursor is a web or email address, types a space and
+// makes the address a link to it. Returns whether it did. Undoing that leaves
+// the address as typed, like startList().
+bool linkAddress(QTextCursor c)
+{
+    const LinkAddress address = addressToLink(c);
+    if (address.href.isEmpty())
+        return false;
+    c.insertText(QStringLiteral(" "));
+    makeLink(c.document(), address);
     return true;
+}
+
+// Takes the link out of `format`, leaving its other formatting.
+void unlink(QTextCharFormat &format)
+{
+    format.setAnchor(false);
+    format.clearProperty(QTextFormat::AnchorHref);
+    format.clearForeground();
 }
 
 // The format of the character at `position`, or none if it's a line break.
@@ -729,21 +755,43 @@ bool TextFormatter::handleReturn()
         return true;
     }
 
+    // An address before the cursor becomes a link, as with Space. The new
+    // line comes first, so undoing the link leaves it, as Space leaves the
+    // space.
+    const LinkAddress address = addressToLink(c);
+
     if (block.blockFormat().headingLevel() > 0 && c.atBlockEnd()) {
         QTextBlockFormat blockFormat = block.blockFormat();
         blockFormat.setHeadingLevel(0);
         QTextCharFormat charFormat = c.blockCharFormat();
         charFormat.setFontWeight(QFont::Normal);
         charFormat.setProperty(QTextFormat::FontSizeAdjustment, 0);
+        unlink(charFormat);
         c.insertBlock(blockFormat, charFormat);
         // The editor can keep typing with the heading's format, e.g. after
         // an empty heading.
         m_pendingFormat = charFormat;
         m_pendingPosition = c.position();
+        if (!address.href.isEmpty())
+            makeLink(c.document(), address);
         return true;
     }
 
-    return false;
+    // A new line would otherwise take the format of the text before the
+    // cursor, so at the end of a link, the new line, and what's typed or
+    // pasted on it, would be part of the link, even after empty lines.
+    // Splitting a link in the middle leaves both parts linked.
+    const QString href = c.charFormat().anchorHref();
+    const bool atLinkEnd = !href.isEmpty()
+            && characterFormat(c.document(), c.position()).anchorHref() != href;
+    if (address.href.isEmpty() && !atLinkEnd)
+        return false;
+    QTextCharFormat format = charFormat();
+    unlink(format);
+    c.insertBlock(c.blockFormat(), format);
+    if (!address.href.isEmpty())
+        makeLink(c.document(), address);
+    return true;
 }
 
 bool TextFormatter::shiftListLevel(int delta)
@@ -805,6 +853,12 @@ bool TextFormatter::handleSpace()
     return true;
 }
 
+QString TextFormatter::linkAt(QPointF point) const
+{
+    const QTextDocument *doc = textDocument();
+    return doc ? doc->documentLayout()->anchorAt(point) : QString();
+}
+
 void TextFormatter::insertText(const QString &text)
 {
     QTextCursor c = cursor();
@@ -856,6 +910,15 @@ bool TextFormatter::prepareLoadedText()
             QTextCursor c(block);
             c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
             c.removeSelectedText();
+            changed = true;
+        }
+        // Notes could be saved with an empty line that's a link, from
+        // pressing Return at the end of one. Text typed on it would be part
+        // of that link.
+        if (block.length() == 1 && block.charFormat().isAnchor()) {
+            QTextCharFormat format = block.charFormat();
+            unlink(format);
+            QTextCursor(block).setBlockCharFormat(format);
             changed = true;
         }
     }
@@ -921,8 +984,11 @@ QString TextFormatter::markdown() const
         QTextBlockFormat format = copied.blockFormat();
         format.setHeadingLevel(0);
         c.setBlockFormat(format);
-        if (keep)
-            c.insertText(QString(QChar::Nbsp));
+        if (keep) {
+            QTextCharFormat charFormat = c.charFormat();
+            unlink(charFormat);
+            c.insertText(QString(QChar::Nbsp), charFormat);
+        }
     }
     // Spaces at the end of a line are left out. Reading the Markdown back
     // drops them anyway, and after a link that's wrapped onto a line of its
@@ -1111,8 +1177,6 @@ void TextFormatter::unlinkTypedText(int position, int length)
     c.setPosition(position);
     c.setPosition(position + length, QTextCursor::KeepAnchor);
     QTextCharFormat format = characterFormat(doc, position);
-    format.setAnchor(false);
-    format.clearProperty(QTextFormat::AnchorHref);
-    format.clearForeground();
+    unlink(format);
     c.setCharFormat(format);
 }

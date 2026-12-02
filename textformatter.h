@@ -102,6 +102,11 @@ public:
     // Undoing either gets back the typed text.
     Q_INVOKABLE bool handleSpace();
 
+    // The address of the link at `point`, in the document's coordinates (the
+    // editor's minus its padding), or an empty string if there isn't one.
+    // The editor's own linkAt() is off by twice its padding in Qt 6.12.
+    Q_INVOKABLE QString linkAt(QPointF point) const;
+
     // Replaces the selection with plain `text`, or inserts it at the cursor,
     // in the format typed text would get there. The editor's own insert()
     // would read it as Markdown.

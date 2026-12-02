@@ -286,6 +286,13 @@ ApplicationWindow {
         editorMarkdown = formatter.markdown()
     }
 
+    // Opens a link from a note in the browser, or the mail app for an email
+    // address.
+    function openLink(href) {
+        if (href)
+            Qt.openUrlExternally(href)
+    }
+
     function saveEditorText() {
         if (!ready || !currentId || loadingNote)
             return
@@ -952,6 +959,91 @@ ApplicationWindow {
                         event.accepted = true
                     }
 
+                    // Clicking a link opens it. Qt also selects the whole
+                    // link, which isn't wanted, so the cursor goes where it
+                    // was clicked instead, as for other text. (Qt 6.12 doesn't
+                    // draw that selection either, until something else
+                    // redraws the text.) Dragging across a link still selects
+                    // text without opening it, and Shift+click extends the
+                    // selection to it, as for other text.
+                    onLinkActivated: link => {
+                        const position = positionAt(pressPosition.x, pressPosition.y)
+                        if (shiftAtPress) {
+                            cursorPosition = selectionAnchorAtPress
+                            moveCursorSelection(position, TextEdit.SelectCharacters)
+                            return
+                        }
+                        deselect()
+                        cursorPosition = position
+                        window.openLink(link)
+                    }
+
+                    // Where the last click was, and the end of the selection
+                    // that Shift+click keeps, as it was before Qt replaced the
+                    // selection with a link.
+                    property point pressPosition
+                    property bool shiftAtPress
+                    property int selectionAnchorAtPress
+                    TapHandler {
+                        acceptedButtons: Qt.LeftButton
+                        onPressedChanged: {
+                            if (!pressed)
+                                return
+                            editor.pressPosition = point.position
+                            editor.shiftAtPress = point.modifiers & Qt.ShiftModifier
+                            editor.selectionAnchorAtPress = editor.cursorPosition === editor.selectionEnd
+                                    ? editor.selectionStart : editor.selectionEnd
+                        }
+                    }
+
+                    // The link under the mouse pointer, if any.
+                    property string hoveredHref
+
+                    function hrefAt(position: point): string {
+                        return formatter.linkAt(Qt.point(position.x - leftPadding, position.y - topPadding))
+                    }
+
+                    HoverHandler {
+                        id: linkHover
+                        cursorShape: editor.hoveredHref !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                        onPointChanged: {
+                            const href = hovered ? editor.hrefAt(point.position) : ""
+                            if (href !== editor.hoveredHref) {
+                                editor.hoveredHref = href
+                                linkToolTip.x = point.position.x
+                                linkToolTip.y = point.position.y + 20
+                            }
+                        }
+                        onHoveredChanged: if (!hovered) editor.hoveredHref = ""
+                    }
+                    ToolTip {
+                        id: linkToolTip
+                        visible: editor.hoveredHref !== ""
+                        delay: 600
+                        text: editor.hoveredHref
+                    }
+
+                    // Right-clicking a link adds Open Link to the top of the
+                    // editor's usual menu.
+                    property bool menuHasLinkItems: false
+                    ContextMenu.onRequested: position => {
+                        const menu = ContextMenu.menu
+                        if (menuHasLinkItems) {
+                            menu.takeItem(1).destroy() // The separator
+                            menu.takeAction(0)
+                            menuHasLinkItems = false
+                        }
+                        // Where the pointer is, if it's over the editor, as
+                        // `position` can be the text cursor's rather than the
+                        // click's.
+                        openLinkAction.href = editor.hrefAt(linkHover.hovered ? linkHover.point.position : position)
+                        if (openLinkAction.href !== "") {
+                            menu.insertAction(0, openLinkAction)
+                            menu.insertItem(1, menuSeparatorComponent.createObject(null))
+                            menuHasLinkItems = true
+                        }
+                    }
+
                     // Ctrl+wheel zooms a step per notch of a mouse wheel. A
                     // touchpad scrolls in smaller amounts, which add up.
                     WheelHandler {
@@ -971,6 +1063,17 @@ ApplicationWindow {
             }
 
         }
+    }
+
+    Action {
+        id: openLinkAction
+        property string href
+        text: qsTr("Open Link")
+        onTriggered: window.openLink(href)
+    }
+    Component {
+        id: menuSeparatorComponent
+        MenuSeparator {}
     }
 
     Menu {
