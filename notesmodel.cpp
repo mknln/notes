@@ -1,8 +1,10 @@
 #include "notesmodel.h"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -645,6 +647,14 @@ void NotesModel::savePinned() const
     const QByteArray json = QJsonDocument(QJsonArray::fromStringList(pinnedIds())).toJson();
     if (!file.open(QIODevice::WriteOnly) || file.write(json) < 0 || !file.commit())
         qWarning("Could not save pinned notes: %s", qPrintable(file.errorString()));
+}
+
+void NotesModel::copyFilePath(const QString &id)
+{
+    if (indexOf(id) < 0)
+        return;
+    flush();
+    QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(filePath(id)));
 }
 
 QString NotesModel::filePath(const QString &id) const

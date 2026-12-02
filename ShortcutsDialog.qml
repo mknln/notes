@@ -52,6 +52,7 @@ Dialog {
         rows.push({ section: editing, name: qsTr("Indent list item"), sequence: "Tab", keys: "" })
         rows.push({ section: editing, name: qsTr("Outdent list item"), sequence: "Shift+Tab", keys: "" })
         rows.push({ section: editing, name: qsTr("Outdent or end the list, on an empty item"), sequence: "Return", keys: "" })
+        rows.push({ section: editing, name: qsTr("Paste without formatting"), sequence: "Ctrl+Shift+V", keys: "" })
         const noteList = qsTr("Note List")
         rows.push({ section: noteList, name: qsTr("Delete the selected notes"), sequence: "Delete", keys: "" })
         rows.push({ section: noteList, name: qsTr("Undo the last delete"), sequence: "Ctrl+Z", keys: "" })

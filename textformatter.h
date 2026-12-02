@@ -107,6 +107,11 @@ public:
     // The editor's own linkAt() is off by twice its padding in Qt 6.12.
     Q_INVOKABLE QString linkAt(QPointF point) const;
 
+    // Replaces the selection with the clipboard's text, or inserts it at the
+    // cursor, without the formatting it may have, e.g. from a web page, as
+    // insertText() does.
+    Q_INVOKABLE void pastePlainText();
+
     // Replaces the selection with plain `text`, or inserts it at the cursor,
     // in the format typed text would get there. The editor's own insert()
     // would read it as Markdown.

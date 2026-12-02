@@ -1,6 +1,7 @@
 #include "textformatter.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QClipboard>
 #include <QFontInfo>
 #include <QGuiApplication>
 #include <QPalette>
@@ -857,6 +858,17 @@ QString TextFormatter::linkAt(QPointF point) const
 {
     const QTextDocument *doc = textDocument();
     return doc ? doc->documentLayout()->anchorAt(point) : QString();
+}
+
+void TextFormatter::pastePlainText()
+{
+    QString text = QGuiApplication::clipboard()->text();
+    // Text copied on Windows has \r\n line breaks, which would leave a \r
+    // at the end of each line.
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(u'\r', u'\n');
+    if (!text.isEmpty())
+        insertText(text);
 }
 
 void TextFormatter::insertText(const QString &text)

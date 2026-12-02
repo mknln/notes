@@ -293,6 +293,14 @@ ApplicationWindow {
             Qt.openUrlExternally(href)
     }
 
+    // Shows the Markdown that the note `id` is saved as, in a window of its
+    // own.
+    function viewMarkdown(id) {
+        if (id === currentId)
+            saveEditorText()
+        markdownWindow.showNote(id, window)
+    }
+
     function saveEditorText() {
         if (!ready || !currentId || loadingNote)
             return
@@ -441,6 +449,16 @@ ApplicationWindow {
                 text: window.isolatedId ? qsTr("&Show All Notes") : qsTr("&Isolate Note")
                 enabled: window.isolatedId !== "" || (window.currentId !== "" && window.selectedIds.length <= 1)
                 onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(window.currentId)
+            }
+            Action {
+                text: qsTr("View Raw &Markdown")
+                enabled: window.currentId !== "" && window.selectedIds.length <= 1
+                onTriggered: window.viewMarkdown(window.currentId)
+            }
+            Action {
+                text: qsTr("&Copy Markdown Path")
+                enabled: window.currentId !== "" && window.selectedIds.length <= 1
+                onTriggered: notesModel.copyFilePath(window.currentId)
             }
             MenuSeparator {}
             Action {
@@ -952,6 +970,11 @@ ApplicationWindow {
                     Keys.onTabPressed: event => event.accepted = formatter.shiftListLevel(1)
                     Keys.onBacktabPressed: event => event.accepted = formatter.shiftListLevel(-1)
                     Keys.onPressed: event => {
+                        if (event.key === Qt.Key_V && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                            formatter.pastePlainText()
+                            event.accepted = true
+                            return
+                        }
                         if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown)
                             return
                         editorScroll.page(event.key === Qt.Key_PageUp ? -1 : 1,
@@ -1026,8 +1049,21 @@ ApplicationWindow {
                     // Right-clicking a link adds Open Link to the top of the
                     // editor's usual menu.
                     property bool menuHasLinkItems: false
+                    property bool menuHasPastePlain: false
                     ContextMenu.onRequested: position => {
                         const menu = ContextMenu.menu
+                        // Paste Without Formatting goes after the menu's
+                        // Paste, the first time the menu is shown.
+                        if (!menuHasPastePlain) {
+                            let index = menu.count
+                            for (let i = 0; i < menu.count; ++i) {
+                                const item = menu.itemAt(i) as MenuItem
+                                if (item?.action?.icon.name === "edit-paste")
+                                    index = i + 1
+                            }
+                            menu.insertAction(index, pastePlainAction)
+                            menuHasPastePlain = true
+                        }
                         if (menuHasLinkItems) {
                             menu.takeItem(1).destroy() // The separator
                             menu.takeAction(0)
@@ -1065,6 +1101,14 @@ ApplicationWindow {
         }
     }
 
+    // Ctrl+Shift+V, handled by the editor, so it isn't a shortcut while
+    // another field has focus.
+    Action {
+        id: pastePlainAction
+        text: qsTr("Paste Without Formatting")
+        enabled: editor.canPaste
+        onTriggered: formatter.pastePlainText()
+    }
     Action {
         id: openLinkAction
         property string href
@@ -1074,6 +1118,11 @@ ApplicationWindow {
     Component {
         id: menuSeparatorComponent
         MenuSeparator {}
+    }
+
+    MarkdownWindow {
+        id: markdownWindow
+        notes: notesModel
     }
 
     Menu {
@@ -1089,6 +1138,16 @@ ApplicationWindow {
             text: window.isolatedId ? qsTr("Show All Notes") : qsTr("Isolate Note")
             enabled: window.isolatedId !== "" || window.selectedIds.length <= 1
             onTriggered: window.isolatedId ? window.showAllNotes() : window.isolateNote(noteMenu.noteId)
+        }
+        MenuItem {
+            text: qsTr("View Raw Markdown")
+            enabled: window.selectedIds.length <= 1
+            onTriggered: window.viewMarkdown(noteMenu.noteId)
+        }
+        MenuItem {
+            text: qsTr("Copy Markdown Path")
+            enabled: window.selectedIds.length <= 1
+            onTriggered: notesModel.copyFilePath(noteMenu.noteId)
         }
         MenuSeparator {}
         MenuItem {

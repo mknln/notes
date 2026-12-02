@@ -81,6 +81,9 @@ public:
     Q_INVOKABLE QString idAt(int row) const;
     Q_INVOKABLE void setPinned(const QString &id, bool pinned);
     Q_INVOKABLE void flush();
+    // Copies the full path of the note's file to the clipboard, saving the
+    // note first so the file is there.
+    Q_INVOKABLE void copyFilePath(const QString &id);
 
     // The first matching note after (step 1) or before (step -1) the note
     // `id` in the list, wrapping around at the ends, so it's `id` itself if

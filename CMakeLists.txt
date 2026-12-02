@@ -31,6 +31,7 @@ qt_add_qml_module(qtnotes
     URI Notes
     QML_FILES
         Main.qml
+        MarkdownWindow.qml
         NoteListDelegate.qml
         ShortcutsDialog.qml
     SOURCES
