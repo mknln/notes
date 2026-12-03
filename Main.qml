@@ -970,6 +970,8 @@ ApplicationWindow {
                     Keys.onTabPressed: event => event.accepted = formatter.shiftListLevel(1)
                     Keys.onBacktabPressed: event => event.accepted = formatter.shiftListLevel(-1)
                     Keys.onPressed: event => {
+                        menuKeyPressed = event.key === Qt.Key_Menu
+                                || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier)
                         if (event.key === Qt.Key_V && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
                             formatter.pastePlainText()
                             event.accepted = true
@@ -1050,8 +1052,20 @@ ApplicationWindow {
                     // editor's usual menu.
                     property bool menuHasLinkItems: false
                     property bool menuHasPastePlain: false
+                    // Qt (6.12) opens the editor's menu at the text cursor,
+                    // even when it's opened with the mouse, so the menu is
+                    // taken over and opened where the pointer is instead.
+                    // From the keyboard, it still opens at the text cursor.
+                    property Menu editorMenu
+                    property bool menuKeyPressed: false
                     ContextMenu.onRequested: position => {
-                        const menu = ContextMenu.menu
+                        if (!editorMenu) {
+                            editorMenu = ContextMenu.menu
+                            ContextMenu.menu = null
+                        }
+                        const menu = editorMenu
+                        const at = linkHover.hovered && !menuKeyPressed ? linkHover.point.position : position
+                        menuKeyPressed = false
                         // Paste Without Formatting goes after the menu's
                         // Paste, the first time the menu is shown.
                         if (!menuHasPastePlain) {
@@ -1069,15 +1083,13 @@ ApplicationWindow {
                             menu.takeAction(0)
                             menuHasLinkItems = false
                         }
-                        // Where the pointer is, if it's over the editor, as
-                        // `position` can be the text cursor's rather than the
-                        // click's.
-                        openLinkAction.href = editor.hrefAt(linkHover.hovered ? linkHover.point.position : position)
+                        openLinkAction.href = editor.hrefAt(at)
                         if (openLinkAction.href !== "") {
                             menu.insertAction(0, openLinkAction)
                             menu.insertItem(1, menuSeparatorComponent.createObject(null))
                             menuHasLinkItems = true
                         }
+                        menu.popup(editor, at)
                     }
 
                     // Ctrl+wheel zooms a step per notch of a mouse wheel. A
